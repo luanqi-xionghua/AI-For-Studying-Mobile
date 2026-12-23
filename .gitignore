@@ -8,6 +8,9 @@ android/build/
 android/local.properties
 android/app/src/main/assets/public/
 snapshot-out/
+release-out/
+__pycache__/
+*.pyc
 *.apk
 *.keystore
 *.jks
