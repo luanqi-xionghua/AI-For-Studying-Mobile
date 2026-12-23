@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">阅迁星穹</string>
+    <string name="title_activity_main">阅迁星穹</string>
+    <string name="package_name">com.yueqian.materials</string>
+    <string name="custom_url_scheme">com.yueqian.materials</string>
+</resources>

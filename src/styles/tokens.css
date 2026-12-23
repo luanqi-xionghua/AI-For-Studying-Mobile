@@ -1,0 +1,102 @@
+/*
+ * 阅迁星穹移动端设计令牌（源自桌面端 tokens.css，精简去玻璃、强化移动端安全区与触控尺度）。
+ */
+
+:root {
+  color-scheme: light;
+
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-left: env(safe-area-inset-left, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
+
+  --n-0: #ffffff;
+  --n-50: #f6f7f9;
+  --n-100: #eef0f3;
+  --n-200: #e2e5ea;
+  --n-300: #cfd4dc;
+  --n-500: #7d8592;
+  --n-700: #454c58;
+  --n-900: #1b1f26;
+
+  --canvas: #f5f4ed;
+  --canvas-deep: #ede9dc;
+  --surface: #faf9f5;
+  --surface-2: #f5f4ed;
+  --surface-3: #e8e6dc;
+
+  --ink: #141413;
+  --secondary: #3d3d3a;
+  --muted: #5e5d59;
+  --line: rgb(61 46 30 / .16);
+  --line-strong: rgb(61 46 30 / .3);
+  --line-soft: rgb(61 46 30 / .09);
+  --hairline: rgb(61 46 30 / .13);
+  --separator: rgb(61 46 30 / .11);
+
+  --accent: #c96442;
+  --accent-hover: #b5573a;
+  --accent-soft: #f2dfd3;
+  --accent-on: #faf9f5;
+  --accent-ring: rgb(201 100 66 / .28);
+
+  --control-ink: #141413;
+  --control-hover: #ebe7da;
+  --control-selected: #e8e6dc;
+  --control-border: rgb(61 46 30 / .24);
+  --frost: rgb(250 249 245 / .84);
+  --frost-hover: rgb(235 231 218 / .85);
+  --panel: #faf9f5;
+
+  --danger: #a8443c;
+  --danger-soft: #fbeeed;
+  --success: #2f7a5b;
+  --warning: #8a6410;
+
+  --fill-1: rgb(94 72 44 / .12);
+  --fill-2: rgb(94 72 44 / .09);
+  --fill-3: rgb(94 72 44 / .065);
+  --fill-4: rgb(94 72 44 / .045);
+
+  --shadow-1: 0 1px 2px rgb(61 46 30 / .05);
+  --shadow-2: 0 2px 8px rgb(61 46 30 / .08), 0 8px 24px -10px rgb(61 46 30 / .16);
+  --shadow-3: 0 4px 16px rgb(61 46 30 / .1), 0 18px 44px -16px rgb(61 46 30 / .24);
+
+  --r-xs: 4px;
+  --r-sm: 6px;
+  --r-md: 8px;
+  --r-lg: 10px;
+  --r-xl: 12px;
+  --r-2xl: 18px;
+  --r-control: 10px;
+  --r-card: 12px;
+  --r-full: 999px;
+
+  --dur-1: 120ms;
+  --dur-2: 180ms;
+  --dur-3: 260ms;
+  --dur-4: 360ms;
+  --ease-out: cubic-bezier(.22, .9, .28, 1);
+  --ease-soft: cubic-bezier(.4, 0, .2, 1);
+  --spring-snappy: cubic-bezier(.2, .8, .2, 1);
+  --spring-bouncy: cubic-bezier(.32, 1.32, .42, 1);
+
+  --font: -apple-system, 'PingFang SC', 'HarmonyOS Sans SC', 'MiSans', 'Noto Sans CJK SC', 'Microsoft YaHei UI', system-ui, sans-serif;
+  --font-display: 'Anthropic Serif', 'Source Han Serif SC', 'Noto Serif CJK SC', 'Songti SC', Georgia, serif;
+  --font-mono: ui-monospace, 'Cascadia Code', 'JetBrains Mono', Menlo, Consolas, monospace;
+
+  --z-bg: 0;
+  --z-header: 20;
+  --z-sheet: 60;
+  --z-dialog: 80;
+  --z-toast: 100;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --dur-1: 0ms;
+    --dur-2: 0ms;
+    --dur-3: 0ms;
+    --dur-4: 0ms;
+  }
+}

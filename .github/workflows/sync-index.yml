@@ -1,0 +1,47 @@
+name: Sync Materials Index Snapshot
+
+on:
+  schedule:
+    - cron: '0 20 * * *' # 每天北京时间 04:00 自动刷新
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-snapshot:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Fetch previous snapshot for fallback
+        continue-on-error: true
+        run: |
+          mkdir -p prev
+          git fetch origin index-data --depth=1 || true
+          git show origin/index-data:materials-index.v2.json.gz > prev/materials-index.v2.json.gz || rm -f prev/materials-index.v2.json.gz
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Build compressed snapshot
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          python3 scripts/build-index-snapshot.py --out snapshot-out --previous prev/materials-index.v2.json.gz
+
+      - name: Publish to index-data branch (CDN + Raw)
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout --orphan index-data-tmp
+          git rm -rf . >/dev/null 2>&1 || true
+          cp snapshot-out/materials-index.v2.json.gz .
+          cp snapshot-out/materials-index.meta.json .
+          cp snapshot-out/index.html .
+          git add materials-index.v2.json.gz materials-index.meta.json index.html
+          git commit -m "chore(index): update materials index snapshot"
+          git push -f origin HEAD:index-data
