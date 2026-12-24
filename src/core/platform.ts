@@ -19,7 +19,13 @@ export type HttpResponse<T> = {
 export interface HttpTransport {
   getJson(url: string, options: { headers?: Record<string, string>; timeoutMs?: number; signal?: AbortSignal }): Promise<HttpResponse<unknown>>
   getBytes(url: string, options: { headers?: Record<string, string>; timeoutMs?: number; maxBytes?: number; signal?: AbortSignal }): Promise<HttpResponse<Uint8Array | null>>
+  postJson?(url: string, options: { headers?: Record<string, string>; body: unknown; timeoutMs?: number; signal?: AbortSignal }): Promise<HttpResponse<unknown>>
 }
+
+export type PostJsonFn = (
+  url: string,
+  options: { headers?: Record<string, string>; body: unknown; timeoutMs?: number; signal?: AbortSignal },
+) => Promise<HttpResponse<unknown>>
 
 export function isNativeAndroid(): boolean {
   return Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'android'
@@ -155,6 +161,81 @@ export const defaultTransport: HttpTransport = {
     if (buf.byteLength > maxBytes) throw new MaterialError('MAT_TOO_LARGE')
     return { status: 200, headers: normHeaders, data: new Uint8Array(buf) }
   },
+
+  async postJson(url, options) {
+    return postJson(url, options)
+  },
+}
+
+function safeJsonParse(raw: string): unknown {
+  const trimmed = raw.trim()
+  if (!trimmed) return null
+  try {
+    return JSON.parse(trimmed)
+  } catch {
+    return trimmed
+  }
+}
+
+export const postJson: PostJsonFn = async (url, { headers = {}, body, timeoutMs = 20_000, signal }) => {
+  const mergedHeaders: Record<string, string> = {
+    'Content-Type': 'application/json',
+    ...headers,
+  }
+
+  if (Capacitor.isNativePlatform()) {
+    let timer: ReturnType<typeof setTimeout> | undefined
+    try {
+      const request = CapacitorHttp.post({
+        url,
+        headers: mergedHeaders,
+        data: body,
+        connectTimeout: Math.min(10_000, timeoutMs),
+        readTimeout: timeoutMs,
+        responseType: 'json',
+      })
+      const timed = Promise.race([
+        request,
+        new Promise<never>((_resolve, reject) => {
+          timer = setTimeout(() => reject(new MaterialError('MAT_TIMEOUT')), timeoutMs + 1_500)
+        }),
+      ])
+      const res = await raceAbort(timed, signal)
+      const data = typeof res.data === 'string' ? safeJsonParse(res.data) : res.data
+      return { status: res.status, headers: normalizeHeaders(res.headers), data }
+    } catch (err) {
+      if (err instanceof MaterialError) throw err
+      const msg = err instanceof Error ? err.message.toLowerCase() : ''
+      if (msg.includes('timeout') || msg.includes('timed out')) throw new MaterialError('MAT_TIMEOUT')
+      throw new MaterialError('MAT_NETWORK')
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+
+  const controller = new AbortController()
+  const onAbort = () => controller.abort()
+  signal?.addEventListener('abort', onAbort, { once: true })
+  const timer = setTimeout(() => controller.abort(), timeoutMs)
+  try {
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: mergedHeaders,
+      body: JSON.stringify(body),
+      signal: controller.signal,
+      redirect: 'follow',
+    })
+    const normHeaders = normalizeHeaders(res.headers)
+    const text = await res.text()
+    return { status: res.status, headers: normHeaders, data: safeJsonParse(text) }
+  } catch (err) {
+    if (signal?.aborted) throw new MaterialError('MAT_CANCELLED')
+    if (err instanceof DOMException && err.name === 'AbortError') throw new MaterialError('MAT_TIMEOUT')
+    throw new MaterialError('MAT_NETWORK')
+  } finally {
+    clearTimeout(timer)
+    signal?.removeEventListener('abort', onAbort)
+  }
 }
 
 export async function openExternalUrl(rawUrl: string): Promise<{ opened: true; host: string }> {

@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import MobileManifoldDoodle from './components/MobileManifoldDoodle.vue'
 import SearchPage from './components/SearchPage.vue'
 import SettingsSheet from './components/SettingsSheet.vue'
+import RepoLinksSheet from './components/RepoLinksSheet.vue'
 import ConfirmDialog from './components/ConfirmDialog.vue'
 import { useAppearance } from './settings/appearance.ts'
 import { materials } from './materials/index.ts'
@@ -10,18 +11,30 @@ import { registerAndroidBackHandler } from './core/platform.ts'
 
 const { state: appearance } = useAppearance()
 const settingsOpen = ref(false)
+const settingsFocusAi = ref(false)
+const reposOpen = ref(false)
 const confirmClear = ref(false)
 const toastText = ref('')
 let toastTimer: ReturnType<typeof setTimeout> | undefined
 let lastBackPress = 0
 let removeBackListener: (() => void) | null = null
 
-const doodlePaused = computed(() => settingsOpen.value || confirmClear.value)
+const doodlePaused = computed(() => settingsOpen.value || reposOpen.value || confirmClear.value)
 
 const clearMessage = computed(() => {
   const total = materials.statusView.value.total.toLocaleString('en-US')
   return `会删除本机缓存的 ${total} 条资料目录，清空后需要重新同步才能搜索。`
 })
+
+function openSettings(focusAi = false) {
+  settingsFocusAi.value = focusAi
+  settingsOpen.value = true
+}
+
+function closeSettings() {
+  settingsOpen.value = false
+  settingsFocusAi.value = false
+}
 
 function notify(text: string) {
   toastText.value = text
@@ -38,7 +51,8 @@ async function doClear() {
 onMounted(() => {
   removeBackListener = registerAndroidBackHandler(() => {
     if (confirmClear.value) { confirmClear.value = false; return true }
-    if (settingsOpen.value) { settingsOpen.value = false; return true }
+    if (reposOpen.value) { reposOpen.value = false; return true }
+    if (settingsOpen.value) { closeSettings(); return true }
     if (materials.state.search.selectedSite) { materials.selectSite(null); return true }
     if (materials.state.search.submitted || materials.state.draft) { materials.clearQuery(); return true }
     const now = Date.now()
@@ -52,15 +66,20 @@ onMounted(() => {
 onBeforeUnmount(() => {
   clearTimeout(toastTimer)
   removeBackListener?.()
+  materials.dispose()
 })
 </script>
 
 <template>
   <MobileManifoldDoodle v-if="appearance.manifoldShow" :shapes="appearance.manifoldShapes" :paused="doodlePaused" />
 
-  <SearchPage @open-settings="settingsOpen = true" @notify="notify" />
+  <SearchPage @open-settings="openSettings(false)" @open-ai-settings="openSettings(true)"
+              @open-repos="reposOpen = true" @notify="notify" />
 
-  <SettingsSheet v-if="settingsOpen" @close="settingsOpen = false" @request-clear="confirmClear = true" @notify="notify" />
+  <SettingsSheet v-if="settingsOpen" :focus-ai="settingsFocusAi" @close="closeSettings"
+                 @request-clear="confirmClear = true" @notify="notify" />
+
+  <RepoLinksSheet v-if="reposOpen" @close="reposOpen = false" @notify="notify" />
 
   <ConfirmDialog v-if="confirmClear" title="清空本地资料索引？" :message="clearMessage"
                  confirm-label="清空索引" danger @confirm="doClear" @cancel="confirmClear = false" />

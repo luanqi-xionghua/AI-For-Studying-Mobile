@@ -70,4 +70,4 @@ jobs:
           VERSION="${TAG#v}"
           gh release create "${TAG}" release-out/* \
             --title "阅迁星穹 手机版 ${VERSION}" \
-            --notes "阅迁星穹 Android 资料检索独立版（v${VERSION}）：包含 OpenISE、SYSU-Exam、破壁计划与 SYSU-DOCS 四站分站检索、暖色极简/铅笔草稿双风格与竖屏动态数学背景。"
+            --notes "阅迁星穹 Android 资料检索独立版（v${VERSION}）：修复手机搜索栏占位字截断问题、顶栏新增电脑版与手机版 GitHub 仓库及最新版 Release 快捷入口，并在设置与搜索页全面恢复「AI 辅助搜索与排序」（支持查询改写、点站按需重排与一句话理由、多服务商直连 HTTPS 与连接测试）。"

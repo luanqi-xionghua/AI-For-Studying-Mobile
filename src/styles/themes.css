@@ -274,6 +274,15 @@
   font-weight: 400;
 }
 
+:root[data-style='sketch'] .materials-search input {
+  font-size: 15px;
+  line-height: 1.35;
+}
+
+:root[data-style='sketch'] .materials-search input::placeholder {
+  font-size: 13.5px;
+}
+
 :root[data-style='sketch'] .brand-title {
   font-family: 'Long Cang', cursive;
   font-size: 22px;
@@ -292,7 +301,7 @@
   box-shadow: 2px 3px 0 rgb(46 45 42 / .25);
 }
 
-:root[data-style='sketch'] :is(.materials-search, .materials-site-card, .page-card, .bottom-sheet, .confirm-dialog) {
+:root[data-style='sketch'] :is(.materials-search, .materials-site-card, .page-card, .bottom-sheet, .confirm-dialog, .repo-card, .ai-panel) {
   border-width: 1.5px;
   border-color: var(--pencil);
   background-color: var(--paper);

@@ -29,7 +29,7 @@ body {
   isolation: isolate;
 }
 
-button, input {
+button, input, select {
   font: inherit;
   color: inherit;
 }

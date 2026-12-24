@@ -1,10 +1,13 @@
 /**
- * 手机端极简资料检索状态机（无 AI 辅助、无本地文档库、4 网站分站切换）。
+ * 手机端资料检索状态机（4 网站分站切换 + AI 查询改写与单站按需重排）。
+ *
+ * 仅依赖注入的 deps（client / rerank / rewrite / rerankAvailable / storage / now），
+ * 不直接绑定浏览器或原生平台，可在 Node 单测里完整运行。
  */
 
 import { computed, reactive } from 'vue'
 import type {
-  MaterialHit, MaterialLink, MaterialProgress, MaterialSearchResult,
+  IntentKey, MaterialHit, MaterialLink, MaterialProgress, MaterialSearchResult,
   MaterialSiteBucket, MaterialStatus, MaterialSyncResult, MaterialsClient,
   SiteKey, SyncMode, SyncPhase,
 } from './types.ts'
@@ -13,10 +16,31 @@ import {
   friendlyMaterialError, materialErrorCode,
 } from './types.ts'
 
+export type RerankInput = {
+  query: string
+  courses: string[]
+  intents: IntentKey[]
+  items: MaterialHit[]
+}
+
+export type RerankOutcome = {
+  order: string[]
+  reasons: Record<string, string>
+  model: string
+}
+
+export type RerankAvailability = {
+  ok: boolean
+  reason: '' | 'no-config' | 'no-key' | 'no-model' | 'bad-url'
+}
+
 type StorageLike = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>
 
 export type MaterialsDeps = {
   client: MaterialsClient
+  rerank?: (input: RerankInput, signal: AbortSignal) => Promise<RerankOutcome>
+  rewrite?: (input: { query: string }, signal: AbortSignal) => Promise<string>
+  rerankAvailable?: () => RerankAvailability
   storage: StorageLike | null
   now: () => number
 }
@@ -51,6 +75,9 @@ function daysSince(at: number, now: number): number {
 }
 
 export function createMaterialsState(deps: MaterialsDeps) {
+  const checkAvailable = (): RerankAvailability =>
+    deps.rerankAvailable ? deps.rerankAvailable() : { ok: false, reason: 'no-config' }
+
   const state = reactive({
     ready: false,
     status: null as MaterialStatus | null,
@@ -73,16 +100,30 @@ export function createMaterialsState(deps: MaterialsDeps) {
     search: {
       epoch: 0,
       submitted: '',
+      rewritten: '',
       running: false,
       result: null as MaterialSearchResult | null,
       selectedSite: null as SiteKey | null,
       error: '',
       staleAfterSync: false,
     },
-    prefs: { recent: [] as string[] },
+    rerank: {
+      status: 'idle' as 'idle' | 'off' | 'unavailable' | 'running' | 'done' | 'failed',
+      unavailableReason: '' as RerankAvailability['reason'],
+      order: null as string[] | null,
+      reasons: {} as Record<string, string>,
+      model: '',
+    },
+    prefs: {
+      recent: [] as string[],
+      aiRerank: false,
+    },
   })
 
+  let rerankController: AbortController | null = null
+  let rewriteController: AbortController | null = null
   const opened = new Map<string, number>()
+  const rerankCache = new Map<string, RerankOutcome>()
   const statusView = computed(() => state.status ?? blankStatus())
 
   function loadPrefs() {
@@ -90,13 +131,17 @@ export function createMaterialsState(deps: MaterialsDeps) {
       const raw = deps.storage?.getItem(MATERIALS_STORAGE_KEY)
       if (!raw) return
       const parsed = JSON.parse(raw)
-      if (parsed && Array.isArray(parsed.recent)) {
+      if (!parsed || typeof parsed !== 'object') return
+      if (Array.isArray(parsed.recent)) {
         state.prefs.recent = parsed.recent
           .filter((item: unknown) => typeof item === 'string' && item.trim())
           .slice(0, MATERIALS_LIMITS.recent)
           .map((item: string) => item.slice(0, MATERIALS_LIMITS.query))
       }
-    } catch { /* fallback to empty */ }
+      if (typeof parsed.aiRerank === 'boolean') {
+        state.prefs.aiRerank = parsed.aiRerank
+      }
+    } catch { /* fallback to default */ }
   }
 
   function savePrefs() {
@@ -104,6 +149,7 @@ export function createMaterialsState(deps: MaterialsDeps) {
       deps.storage?.setItem(MATERIALS_STORAGE_KEY, JSON.stringify({
         version: 1,
         recent: state.prefs.recent,
+        aiRerank: state.prefs.aiRerank,
       }))
     } catch { /* ignore */ }
   }
@@ -157,7 +203,23 @@ export function createMaterialsState(deps: MaterialsDeps) {
     return 'idle'
   })
 
-  const displayed = computed<MaterialHit[]>(() => activeSite.value?.results ?? [])
+  const displayed = computed<MaterialHit[]>(() => {
+    const bucket = activeSite.value
+    if (!bucket) return []
+    const order = state.rerank.order
+    if (!order || !order.length) return bucket.results
+    const byId = new Map(bucket.results.map(item => [item.id, item]))
+    const head: MaterialHit[] = []
+    const seen = new Set<string>()
+    for (const id of order) {
+      const hit = byId.get(id)
+      if (hit && !seen.has(id)) {
+        head.push(hit)
+        seen.add(id)
+      }
+    }
+    return [...head, ...bucket.results.filter(item => !seen.has(item.id))]
+  })
 
   const banner = computed<MaterialBanner | null>(() => {
     const st = statusView.value
@@ -193,6 +255,119 @@ export function createMaterialsState(deps: MaterialsDeps) {
     return null
   })
 
+  // ---------------------------------------------------------------- AI 重排与改写
+
+  function abortRerank() {
+    if (rerankController) {
+      rerankController.abort()
+      rerankController = null
+    }
+  }
+
+  function abortRewrite() {
+    if (rewriteController) {
+      rewriteController.abort()
+      rewriteController = null
+    }
+  }
+
+  function rerankKey(result: MaterialSearchResult, site: SiteKey, items: MaterialHit[]): string {
+    return `${result.normalized}|${site}|${items.map(item => item.id).join(',')}`
+  }
+
+  function rememberRerank(key: string, outcome: RerankOutcome) {
+    rerankCache.delete(key)
+    rerankCache.set(key, outcome)
+    while (rerankCache.size > MATERIALS_LIMITS.rerankCache) {
+      const oldest = rerankCache.keys().next().value
+      if (oldest === undefined) break
+      rerankCache.delete(oldest)
+    }
+  }
+
+  function applyRerankOutcome(outcome: RerankOutcome) {
+    state.rerank.order = outcome.order
+    state.rerank.reasons = outcome.reasons || {}
+    state.rerank.model = outcome.model || ''
+    state.rerank.status = 'done'
+  }
+
+  async function maybeRerank(epoch: number, site?: SiteKey | null) {
+    const result = state.search.result
+    const targetSite = site ?? state.search.selectedSite
+    if (!targetSite) {
+      state.rerank.status = 'idle'
+      state.rerank.order = null
+      return
+    }
+    if (!state.prefs.aiRerank) {
+      state.rerank.status = 'off'
+      state.rerank.order = null
+      return
+    }
+    const availability = checkAvailable()
+    if (!availability.ok) {
+      state.rerank.status = 'unavailable'
+      state.rerank.unavailableReason = availability.reason
+      state.rerank.order = null
+      return
+    }
+    state.rerank.unavailableReason = ''
+    const bucket = siteBuckets.value.find(item => item.key === targetSite)
+    if (!deps.rerank || !result || !bucket || bucket.results.length < 3) {
+      state.rerank.status = 'idle'
+      return
+    }
+    const items = bucket.results.slice(0, MATERIALS_LIMITS.rerankCandidates)
+    const key = rerankKey(result, targetSite, items)
+    const cached = rerankCache.get(key)
+    if (cached) {
+      applyRerankOutcome(cached)
+      return
+    }
+    abortRerank()
+    const controller = new AbortController()
+    rerankController = controller
+    state.rerank.status = 'running'
+    state.rerank.order = null
+    state.rerank.reasons = {}
+    try {
+      const outcome = await deps.rerank({
+        query: result.query,
+        courses: result.courses.map(item => item.text),
+        intents: result.intents,
+        items,
+      }, controller.signal)
+      if (epoch !== state.search.epoch || state.search.selectedSite !== targetSite || controller.signal.aborted) return
+      rememberRerank(key, outcome)
+      applyRerankOutcome(outcome)
+    } catch {
+      if (epoch === state.search.epoch && state.search.selectedSite === targetSite && !controller.signal.aborted) {
+        state.rerank.status = 'failed'
+      }
+    } finally {
+      if (rerankController === controller) rerankController = null
+    }
+  }
+
+  async function rewriteForSearch(query: string, epoch: number): Promise<string> {
+    if (!deps.rewrite || !state.prefs.aiRerank) return query
+    if (!checkAvailable().ok) return query
+    if (query.length < 2) return query
+    const controller = new AbortController()
+    rewriteController = controller
+    try {
+      const rewritten = await deps.rewrite({ query }, controller.signal)
+      if (epoch !== state.search.epoch || controller.signal.aborted) return query
+      const clean = String(rewritten ?? '').trim().slice(0, MATERIALS_LIMITS.query)
+      return clean && clean !== query ? clean : query
+    } catch {
+      return query
+    } finally {
+      if (rewriteController === controller) rewriteController = null
+    }
+  }
+
   // ---------------------------------------------------------------- 操作
 
   async function refreshStatus() {
@@ -211,6 +386,7 @@ export function createMaterialsState(deps: MaterialsDeps) {
       return
     }
     loadPrefs()
+    refreshRerankAvailability()
     await refreshStatus()
     state.ready = true
   }
@@ -277,15 +453,30 @@ export function createMaterialsState(deps: MaterialsDeps) {
     const query = String(raw ?? '').trim().slice(0, MATERIALS_LIMITS.query)
     if (!query) return
     const epoch = ++state.search.epoch
+    abortRerank()
+    abortRewrite()
     state.search.submitted = query
+    state.search.rewritten = ''
     state.search.running = true
     state.search.error = ''
     state.search.selectedSite = null
+    state.rerank.order = null
+    state.rerank.reasons = {}
+    state.rerank.model = ''
+    state.rerank.status = 'idle'
     if (state.sync.running) state.search.staleAfterSync = true
     try {
-      const result = await deps.client.search(query, MATERIALS_LIMITS.results)
+      const effective = await rewriteForSearch(query, epoch)
       if (epoch !== state.search.epoch) return
+      let result = await deps.client.search(effective, MATERIALS_LIMITS.results)
+      if (epoch !== state.search.epoch) return
+      if (effective !== query && !result.found) {
+        const fallback = await deps.client.search(query, MATERIALS_LIMITS.results)
+        if (epoch !== state.search.epoch) return
+        if (fallback.found) result = fallback
+      }
       state.search.result = result
+      state.search.rewritten = result.query && result.query !== query ? result.query : ''
       remember(query)
     } catch (error) {
       if (epoch !== state.search.epoch) return
@@ -296,22 +487,79 @@ export function createMaterialsState(deps: MaterialsDeps) {
   }
 
   function selectSite(site: SiteKey | null) {
+    if (state.search.selectedSite === site) return
+    abortRerank()
     state.search.selectedSite = site
+    state.rerank.order = null
+    state.rerank.reasons = {}
+    state.rerank.model = ''
+    if (!site) {
+      state.rerank.status = 'idle'
+      return
+    }
+    if (state.search.result) void maybeRerank(state.search.epoch, site)
   }
 
   function toggleSite(site: SiteKey) {
-    state.search.selectedSite = state.search.selectedSite === site ? null : site
+    selectSite(state.search.selectedSite === site ? null : site)
   }
 
   function clearQuery() {
     state.draft = ''
     state.search.epoch++
+    abortRerank()
+    abortRewrite()
     state.search.submitted = ''
+    state.search.rewritten = ''
     state.search.result = null
     state.search.selectedSite = null
     state.search.error = ''
     state.search.running = false
     state.search.staleAfterSync = false
+    state.rerank.status = 'idle'
+    state.rerank.order = null
+    state.rerank.reasons = {}
+    state.rerank.model = ''
+  }
+
+  function setAiRerank(on: boolean) {
+    state.prefs.aiRerank = on
+    savePrefs()
+    if (!on) {
+      abortRerank()
+      state.rerank.order = null
+      state.rerank.reasons = {}
+      state.rerank.model = ''
+      state.rerank.status = 'off'
+      return
+    }
+    if (state.search.result && state.search.selectedSite) {
+      void maybeRerank(state.search.epoch, state.search.selectedSite)
+    } else {
+      refreshRerankAvailability()
+    }
+  }
+
+  function refreshRerankAvailability() {
+    const availability = checkAvailable()
+    if (availability.ok) {
+      if (state.rerank.status === 'unavailable') state.rerank.status = 'idle'
+      state.rerank.unavailableReason = ''
+      if (state.search.result && state.search.selectedSite && state.prefs.aiRerank) {
+        void maybeRerank(state.search.epoch, state.search.selectedSite)
+      }
+      return
+    }
+    state.rerank.unavailableReason = availability.reason
+    if (state.prefs.aiRerank) {
+      state.rerank.status = 'unavailable'
+      state.rerank.order = null
+      state.rerank.reasons = {}
+    }
+  }
+
+  function clearRerankCache() {
+    rerankCache.clear()
   }
 
   async function open(link: MaterialLink): Promise<string> {
@@ -347,6 +595,11 @@ export function createMaterialsState(deps: MaterialsDeps) {
     state.sync.bannerDismissed = true
   }
 
+  function dispose() {
+    abortRerank()
+    abortRewrite()
+  }
+
   return {
     state,
     view,
@@ -364,9 +617,13 @@ export function createMaterialsState(deps: MaterialsDeps) {
     selectSite,
     toggleSite,
     clearQuery,
+    setAiRerank,
+    refreshRerankAvailability,
+    clearRerankCache,
     open,
     clearIndex,
     forgetRecent,
     dismissBanner,
+    dispose,
   }
 }

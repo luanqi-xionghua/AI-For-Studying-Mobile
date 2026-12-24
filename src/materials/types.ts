@@ -131,7 +131,22 @@ export const MATERIALS_LIMITS = Object.freeze({
   query: 100,
   recent: 8,
   results: 30,
+  rerankCandidates: 12,
+  rerankCache: 30,
+  reasonChars: 40,
+  rewriteChars: 60,
+  rewriteTimeoutMs: 15_000,
+  rerankTimeoutMs: 60_000,
+  rerankOutputChars: 8_000,
 })
+
+export const INTENT_LABELS: Record<IntentKey, string> = {
+  exam: '考试真题',
+  answer: '答案解析',
+  notes: '笔记总结',
+  slides: '课件讲义',
+  report: '实验与作业',
+}
 
 export const SOURCE_LABELS: Record<SourceKey, string> = {
   openise: 'OpenISE',

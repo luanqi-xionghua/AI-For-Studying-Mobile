@@ -4,7 +4,13 @@ import AppIcon from './AppIcon.vue'
 import { SOURCE_LABELS } from '../materials/types.ts'
 import type { MaterialHit, MaterialLink } from '../materials/types.ts'
 
-const props = defineProps<{ hit: MaterialHit }>()
+const props = withDefaults(defineProps<{
+  hit: MaterialHit
+  reason?: string
+}>(), {
+  reason: '',
+})
+
 const emit = defineEmits<{
   open: [link: MaterialLink]
   copy: [url: string]
@@ -61,6 +67,11 @@ const metaLine = computed(() => [
     </div>
 
     <p class="material-meta">{{ metaLine }}</p>
+
+    <p v-if="reason" class="material-reason">
+      <AppIcon name="sparkle" :size="13" />
+      <span>{{ reason }}</span>
+    </p>
 
     <div class="material-actions">
       <button type="button" class="material-open" :aria-label="`${openLabel}：${hit.title}`" @click="emit('open', primary)">
@@ -121,6 +132,25 @@ const metaLine = computed(() => [
   font-size: 12px;
   line-height: 1.6;
   word-break: break-word;
+}
+
+.material-reason {
+  display: flex;
+  align-items: flex-start;
+  gap: 5px;
+  margin: 6px 0 0;
+  padding: 5px 9px;
+  border-radius: var(--r-sm);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 12px;
+  line-height: 1.5;
+  word-break: break-word;
+}
+
+.material-reason :deep(svg) {
+  flex: none;
+  margin-top: 2px;
 }
 
 .material-actions {

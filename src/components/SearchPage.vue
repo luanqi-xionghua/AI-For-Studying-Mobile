@@ -6,9 +6,12 @@ import { materials } from '../materials/index.ts'
 import { SITE_META, relativeTime } from '../materials/types.ts'
 import type { MaterialLink, MaterialSiteBucket, SiteKey } from '../materials/types.ts'
 import { copyText, hapticLight } from '../core/platform.ts'
+import { aiAvailability, loadMobileAiSettings } from '../ai/settings.ts'
 
 const emit = defineEmits<{
   'open-settings': []
+  'open-ai-settings': []
+  'open-repos': []
   notify: [text: string]
 }>()
 
@@ -60,6 +63,15 @@ const cancelLabel = computed(() => {
   return '取消'
 })
 
+const showSiteRerankBar = computed(() => {
+  const bucket = activeSite.value
+  if (!bucket || !state.prefs.aiRerank) return false
+  const st = state.rerank.status
+  if (st === 'unavailable') return true
+  if (bucket.results.length < 3) return false
+  return st === 'running' || st === 'done' || st === 'failed'
+})
+
 function shortSiteUrl(bucket: MaterialSiteBucket): string {
   return bucket.url.replace(/^https?:\/\//, '')
 }
@@ -89,6 +101,20 @@ function runQuery(text: string) {
 function onToggleSite(siteKey: SiteKey) {
   void hapticLight()
   materials.toggleSite(siteKey)
+}
+
+function toggleAi() {
+  void hapticLight()
+  const next = !state.prefs.aiRerank
+  materials.setAiRerank(next)
+  if (next && !aiAvailability(loadMobileAiSettings()).ok) {
+    emit('notify', '尚未配置 AI 模型，请点击「去设置」完成配置')
+  }
+}
+
+function openRepos() {
+  void hapticLight()
+  emit('open-repos')
 }
 
 async function openLink(link: MaterialLink) {
@@ -135,6 +161,9 @@ function fallbackDirectSync() {
         </div>
       </div>
       <div class="header-actions">
+        <button type="button" class="icon-button" aria-label="项目 GitHub 地址" @click="openRepos">
+          <AppIcon name="github" :size="18" />
+        </button>
         <button type="button" class="icon-button" :disabled="state.sync.running"
                 aria-label="更新资料索引" @click="triggerSync">
           <AppIcon name="reset" :size="18" :class="{ spinning: state.sync.running }" />
@@ -166,15 +195,18 @@ function fallbackDirectSync() {
 
     <div class="search-sticky">
       <form class="materials-search" role="search" @submit.prevent="submit">
-        <AppIcon name="search" :size="17" />
+        <AppIcon name="search" :size="16" class="search-icon" />
         <input ref="input" v-model="state.draft" type="search" maxlength="100"
-               placeholder="搜索课程或关键词，如：线代 答案"
+               placeholder="搜索课程或关键词，如：线代"
                aria-label="输入课程或关键词" enterkeyhint="search" autocomplete="off" />
         <button v-if="state.draft" type="button" class="search-clear" aria-label="清空" @click="materials.clearQuery()">
           <AppIcon name="close" :size="15" />
         </button>
         <button type="submit" class="primary-button search-submit" :disabled="!state.draft.trim()">搜索</button>
       </form>
+      <p v-if="state.search.rewritten" class="materials-rewritten">
+        已按「{{ state.search.rewritten }}」检索。
+      </p>
     </div>
 
     <div class="mobile-body" aria-live="polite">
@@ -243,7 +275,7 @@ function fallbackDirectSync() {
 
       <div v-else-if="view === 'searching'" class="state-box">
         <span class="spinner"></span>
-        <p>正在搜索…</p>
+        <p>{{ state.prefs.aiRerank ? '正在理解查询并检索…' : '正在搜索…' }}</p>
       </div>
 
       <section v-else-if="view === 'search-error'" class="state-box page-card">
@@ -272,10 +304,23 @@ function fallbackDirectSync() {
         <section class="sites-section">
           <header class="sites-head">
             <h2>网络资料网站<span>点击网址查看结果</span></h2>
-            <button v-if="activeSite" type="button" class="link-button" @click="materials.selectSite(null)">
-              收起结果
-            </button>
+            <div class="sites-controls">
+              <button v-if="activeSite" type="button" class="link-button" @click="materials.selectSite(null)">
+                收起结果
+              </button>
+              <button type="button" class="ai-toggle-pill" :class="{ on: state.prefs.aiRerank }"
+                      role="switch" :aria-checked="state.prefs.aiRerank" aria-label="AI 辅助搜索与排序"
+                      @click="toggleAi">
+                <span class="pill-track" aria-hidden="true"><span class="pill-thumb"></span></span>
+                <span>AI 辅助</span>
+              </button>
+            </div>
           </header>
+
+          <div v-if="!activeSite && state.prefs.aiRerank && state.rerank.status === 'unavailable'" class="ai-setup-tip">
+            <span>AI 辅助已开启，但尚未配置模型接口。</span>
+            <button type="button" class="link-button" @click="emit('open-ai-settings')">去设置</button>
+          </div>
 
           <div class="materials-site-grid" role="group" aria-label="资料来源网站">
             <button v-for="site in siteBuckets" :key="site.key" type="button"
@@ -300,8 +345,27 @@ function fallbackDirectSync() {
             <span class="site-results-url">{{ shortSiteUrl(activeSite) }}</span>
           </header>
 
+          <div v-if="showSiteRerankBar" class="rerank-bar" :class="state.rerank.status" role="status">
+            <template v-if="state.rerank.status === 'running'">
+              <span class="mini-spinner" aria-hidden="true"></span>
+              <span>AI 正在挑选最相关的几条…</span>
+            </template>
+            <template v-else-if="state.rerank.status === 'done'">
+              <AppIcon name="sparkle" :size="13" />
+              <span>已由 AI 按相关性排序{{ state.rerank.model ? `（${state.rerank.model}）` : '' }}</span>
+            </template>
+            <template v-else-if="state.rerank.status === 'failed'">
+              <span>本次未完成 AI 排序，已按本地顺序显示</span>
+            </template>
+            <template v-else-if="state.rerank.status === 'unavailable'">
+              <span>未配置 AI 模型，当前按本地顺序显示</span>
+              <button type="button" class="link-button" @click="emit('open-ai-settings')">去设置</button>
+            </template>
+          </div>
+
           <ol v-if="activeSite.results.length" class="materials-list">
             <ResultRow v-for="hit in materials.displayed.value" :key="hit.id" :hit="hit"
+                       :reason="state.rerank.reasons[hit.id] || ''"
                        @open="openLink" @copy="copyLink" />
           </ol>
           <div v-else class="site-empty">
@@ -335,7 +399,7 @@ function fallbackDirectSync() {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 8px;
   padding: 2px 2px 0;
 }
 
@@ -343,6 +407,7 @@ function fallbackDirectSync() {
   display: flex;
   align-items: center;
   gap: 10px;
+  flex: 1;
   min-width: 0;
 }
 
@@ -427,8 +492,8 @@ function fallbackDirectSync() {
 .materials-search {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 6px 6px 6px 12px;
+  gap: 6px;
+  padding: 5px 6px 5px 10px;
   border: 1px solid var(--hairline);
   border-radius: var(--r-control);
   background: var(--panel);
@@ -441,25 +506,52 @@ function fallbackDirectSync() {
   box-shadow: 0 0 0 3px var(--accent-ring);
 }
 
+.search-icon {
+  flex: none;
+}
+
 .materials-search input {
   flex: 1;
   min-width: 0;
-  height: 36px;
+  width: 100%;
+  height: auto;
+  min-height: 36px;
+  margin: 0;
+  padding: 0;
   border: 0;
+  border-radius: 0;
   outline: none;
   background: none;
+  -webkit-appearance: none;
+  appearance: none;
   color: var(--ink);
-  font-size: 15px;
+  -webkit-text-fill-color: var(--ink);
+  caret-color: var(--accent);
+  font-size: 14.5px;
+  line-height: 1.4;
 }
 
-.materials-search input::-webkit-search-cancel-button { -webkit-appearance: none; }
+.materials-search input::placeholder {
+  color: var(--muted);
+  -webkit-text-fill-color: var(--muted);
+  opacity: .82;
+  font-size: 13.5px;
+  text-overflow: ellipsis;
+}
+
+.materials-search input::-webkit-search-cancel-button,
+.materials-search input::-webkit-search-decoration {
+  -webkit-appearance: none;
+  appearance: none;
+}
 
 .search-clear {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 30px;
-  height: 30px;
+  flex: none;
+  width: 28px;
+  height: 28px;
   border: 0;
   border-radius: var(--r-full);
   background: none;
@@ -469,8 +561,16 @@ function fallbackDirectSync() {
 
 .search-submit {
   min-height: 36px;
-  padding: 0 14px;
+  padding: 0 12px;
   flex: none;
+}
+
+.materials-rewritten {
+  margin: 6px 0 0;
+  padding: 0 2px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.45;
 }
 
 .mobile-body {
@@ -562,12 +662,13 @@ progress { width: 100%; height: 6px; accent-color: var(--accent); }
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+  flex-wrap: wrap;
 }
 
 .sites-head h2 {
   display: flex;
   align-items: baseline;
-  gap: 7px;
+  gap: 6px;
   margin: 0;
   font-size: 14.5px;
   color: var(--ink);
@@ -575,9 +676,77 @@ progress { width: 100%; height: 6px; accent-color: var(--accent); }
 
 .sites-head h2 span {
   font-family: var(--font);
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 400;
   color: var(--muted);
+}
+
+.sites-controls {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: none;
+}
+
+.ai-toggle-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px 4px 6px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--r-full);
+  background: var(--frost);
+  color: var(--secondary);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.ai-toggle-pill.on {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.pill-track {
+  position: relative;
+  display: inline-block;
+  width: 26px;
+  height: 15px;
+  border-radius: var(--r-full);
+  background: var(--line-strong);
+  transition: background-color var(--dur-1) ease;
+}
+
+.ai-toggle-pill.on .pill-track {
+  background: var(--accent);
+}
+
+.pill-thumb {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  background: var(--panel);
+  transition: transform var(--dur-1) ease;
+}
+
+.ai-toggle-pill.on .pill-thumb {
+  transform: translateX(11px);
+}
+
+.ai-setup-tip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 10px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--r-md);
+  background: var(--frost);
+  color: var(--muted);
+  font-size: 12px;
 }
 
 .materials-site-grid {
@@ -692,6 +861,39 @@ progress { width: 100%; height: 6px; accent-color: var(--accent); }
   font-family: var(--font-mono);
   font-size: 11px;
   word-break: break-all;
+}
+
+.rerank-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin: 6px 0 4px;
+  padding: 6px 10px;
+  border-radius: var(--r-sm);
+  background: var(--fill-3);
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.rerank-bar.done {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.rerank-bar.failed {
+  color: var(--warning);
+}
+
+.mini-spinner {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  border: 2px solid var(--fill-1);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: spin .8s linear infinite;
 }
 
 .materials-list {
