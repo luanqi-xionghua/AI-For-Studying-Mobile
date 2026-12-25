@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": 1798241859452,
+  "totalRaw": 4884,
+  "gzBytes": 200697,
+  "sources": {
+    "openise": {
+      "count": 1608,
+      "syncedAt": 1798241859452,
+      "ok": true,
+      "error": "",
+      "warning": ""
+    },
+    "sysu": {
+      "count": 301,
+      "syncedAt": 1798241859452,
+      "ok": true,
+      "error": "",
+      "warning": ""
+    },
+    "arxiv": {
+      "count": 2726,
+      "syncedAt": 1798241859452,
+      "ok": true,
+      "error": "",
+      "warning": ""
+    },
+    "arxiv-pkg": {
+      "count": 190,
+      "syncedAt": 1798241859452,
+      "ok": true,
+      "error": "",
+      "warning": ""
+    },
+    "sysu-docs": {
+      "count": 59,
+      "syncedAt": 1798241859452,
+      "ok": true,
+      "error": "",
+      "warning": ""
+    }
+  }
+}
